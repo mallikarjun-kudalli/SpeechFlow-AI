@@ -1,0 +1,35 @@
+# Exclude secrets, local virtual environments, caches, and test files from container images
+.env
+.env.*
+!.env.example
+
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Exclude local databases, temp audio, logs, and dev tests
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+*.log
+logs/
+tests/
+dist/
+build/
+*.egg-info/
+
+.git/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

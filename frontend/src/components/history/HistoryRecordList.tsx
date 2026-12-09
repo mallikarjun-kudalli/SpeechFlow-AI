@@ -1,6 +1,7 @@
-import { Clock, Globe2, Pencil, Trash2 } from "lucide-react";
+import { Clock, Download, Globe2, Pencil, Trash2 } from "lucide-react";
 import type { TranscriptionRecord } from "../../types/transcription";
 import { formatDurationSeconds } from "../../utils/env";
+import { exportTranscriptFile } from "../../utils/exportTranscript";
 import { formatCreatedAt, formatLanguageLabel } from "../../utils/format";
 
 interface HistoryRecordListProps {
@@ -74,6 +75,27 @@ export function HistoryRecordList({
             </div>
 
             <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+              <button
+                type="button"
+                onClick={() =>
+                  exportTranscriptFile(
+                    {
+                      title: record.title,
+                      text: record.transcription_text,
+                      language: record.language,
+                      durationSeconds: record.duration_seconds,
+                      createdAt: record.created_at,
+                    },
+                    "txt"
+                  )
+                }
+                aria-label={`Export ${record.title} as TXT`}
+                title="Download as .txt"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-zinc-900/80 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-white/[0.16] hover:bg-zinc-800 hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Export</span>
+              </button>
               <button
                 type="button"
                 onClick={() => onEdit(record)}

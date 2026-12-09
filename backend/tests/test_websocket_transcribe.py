@@ -1,6 +1,7 @@
 """Automated tests for WebSocket near-real-time transcription and resource cleanup."""
 
 from collections.abc import Iterator
+import base64
 import io
 import math
 from pathlib import Path
@@ -433,3 +434,63 @@ def test_websocket_preserves_local_development_origins() -> None:
                 ready = ws.receive_json()
                 assert ready["type"] == "ready"
                 assert ready["language"] == "en"
+
+
+def test_websocket_slot_recovers_after_limit_and_handles_json_audio_frames(
+    tmp_path: Path,
+) -> None:
+    """Closing an active session must release the concurrency slot and accept base64 JSON chunks."""
+    app = _build_app(tmp_path, ws_max_concurrent_sessions=1)
+    webm_bytes = _build_webm_opus_bytes(duration_seconds=1.1)
+    before_files = _count_ws_temp_files()
+
+    mock_model = MagicMock()
+    mock_model.transcribe.side_effect = lambda *_args, **_kwargs: (
+        iter([MagicMock(start=0.0, end=1.0, text="Slot recovered successfully.")]),
+        MagicMock(language="hi", language_probability=0.96, duration=1.1),
+    )
+
+    with patch("app.services.whisper_service.WhisperModel", return_value=mock_model):
+        with TestClient(app) as client:
+            with client.websocket_connect("/api/transcriptions/ws") as ws1:
+                ws1.send_json({"type": "start", "language": "en", "mime_type": "audio/webm"})
+                assert ws1.receive_json()["type"] == "ready"
+                assert ws1.receive_json()["type"] == "status"
+
+                with client.websocket_connect("/api/transcriptions/ws") as blocked_ws:
+                    limit_err = blocked_ws.receive_json()
+                    assert limit_err["type"] == "error"
+                    assert limit_err["error_code"] == "session_limit_reached"
+
+            # First session exited; concurrency slot should now accept a fresh connection.
+            assert app.state.streaming_session_manager.active_session_count == 0
+            with client.websocket_connect("/api/transcriptions/ws") as ws2:
+                ws2.send_json({"type": "start", "language": "hi", "mime_type": "audio/webm"})
+                ready = ws2.receive_json()
+                assert ready["type"] == "ready"
+                assert ready["language"] == "hi"
+                assert ws2.receive_json()["type"] == "status"
+
+                # Invalid base64 audio returns structured non-fatal error
+                ws2.send_json({"type": "audio", "data": "not-valid-base64!!!"})
+                bad_audio_err = ws2.receive_json()
+                assert bad_audio_err["type"] == "error"
+                assert bad_audio_err["error_code"] == "invalid_audio"
+
+                # Valid base64 audio chunk succeeds through stop/finalization
+                encoded = base64.b64encode(webm_bytes).decode("ascii")
+                ws2.send_json({"type": "audio", "data": encoded})
+                ws2.send_json({"type": "stop"})
+
+                events = []
+                while True:
+                    event = ws2.receive_json()
+                    events.append(event)
+                    if event["type"] == "final_transcript":
+                        break
+
+                final_event = events[-1]
+                assert final_event["text"] == "Slot recovered successfully."
+
+    assert app.state.streaming_session_manager.active_session_count == 0
+    assert _count_ws_temp_files() == before_files

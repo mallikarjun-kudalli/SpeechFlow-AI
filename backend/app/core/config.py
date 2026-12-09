@@ -158,6 +158,25 @@ class Settings(BaseSettings):
 
         return connect_args
 
+    @field_validator("database_url", "db_ssl_ca", mode="before")
+    @classmethod
+    def parse_optional_trimmed_str(cls, value: object) -> object:
+        """Normalize blank or whitespace-only optional connection strings to None."""
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped if stripped else None
+        return value
+
+    @field_validator("whisper_model_size", "db_host", "db_name", "db_user", mode="before")
+    @classmethod
+    def strip_required_strings(cls, value: object) -> object:
+        """Trim required runtime configuration strings so whitespace-only values fail min_length."""
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
     @field_validator("enable_api_docs", mode="before")
     @classmethod
     def parse_enable_api_docs(cls, value: object) -> object:

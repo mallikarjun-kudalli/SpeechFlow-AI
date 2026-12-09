@@ -271,3 +271,35 @@ def test_settings_builds_optional_mysql_ssl_connect_args() -> None:
         "ssl_verify_cert": True,
         "ssl_verify_identity": False,
     }
+
+
+def test_settings_normalizes_blank_optional_fields_and_rejects_whitespace_required_fields() -> None:
+    """Whitespace-only optional DB fields normalize to None while required settings fail fast."""
+    settings = Settings(
+        environment="production",
+        cors_origins=["https://speechflow-ai-five.vercel.app"],
+        database_url="   ",
+        db_ssl_ca=" /etc/ssl/certs/ca-certificates.crt ",
+        db_host="gateway01.example.tidbcloud.com",
+        db_port=4000,
+        whisper_model_size="tiny",
+        whisper_cpu_threads=1,
+        ws_max_concurrent_sessions=1,
+    )
+    assert settings.database_url is None
+    assert settings.db_ssl_ca == "/etc/ssl/certs/ca-certificates.crt"
+    assert settings.should_expose_api_docs is False
+    assert settings.build_mysql_connect_args()["ssl_ca"] == "/etc/ssl/certs/ca-certificates.crt"
+
+    blank_ssl = Settings(environment="test", db_ssl_ca="   \t ")
+    assert blank_ssl.db_ssl_ca is None
+    assert blank_ssl.build_mysql_connect_args() == {"connect_timeout": 5}
+
+    for invalid_kwargs in (
+        {"environment": "test", "whisper_model_size": "   "},
+        {"environment": "test", "db_host": "   "},
+        {"environment": "test", "db_name": "   "},
+        {"environment": "test", "db_user": "   "},
+    ):
+        with pytest.raises(ValidationError):
+            Settings(**invalid_kwargs)  # type: ignore[arg-type]

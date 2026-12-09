@@ -4,15 +4,14 @@
 
 SpeechFlow AI is a full-stack multilingual speech-to-text web application featuring a dark-mode React + TypeScript SaaS workspace and a FastAPI + SQLAlchemy 2.x + MySQL backend.
 
-> **Current Stage — Phase 6 (MySQL Persistence & History Dashboard):**
+> **Implemented Full-Stack Capabilities:**
 > - **Phase 1**: Repository architecture, environment-based configuration, FastAPI service foundation, and `GET /api/health`.
 > - **Phase 2**: Dark-charcoal React + Tailwind CSS SaaS application shell (`New Transcription`, `History`, `Settings` routes), responsive sidebar, language selector, recording workspace controls, and live backend health status.
 > - **Phase 3**: Python `3.12.13` runtime via `uv`, SQLAlchemy 2.x + PyMySQL persistence layer, Alembic migrations, `transcriptions` entity, and full CRUD/search/pagination REST API (`/api/transcriptions`).
 > - **Phase 4**: Real speech-to-text inference via `faster-whisper` (`CTranslate2`) and `PyAV` audio decoding (`POST /api/transcriptions/transcribe`) with CPU `int8` configuration and singleton model loading.
 > - **Phase 5**: Browser `MediaRecorder` microphone capture, Web Audio waveform monitoring, and WebSocket near-real-time rolling-window transcription (`/api/transcriptions/ws`).
 > - **Phase 6**: End-to-end save workflow after completed recordings (title editing, duplicate-save prevention, error retry) and database-backed History Dashboard (pagination, full-text search, language filtering, edit preserving `created_at`, and delete confirmation).
->
-> Authentication and deployment remain out of scope for this phase.
+> - **Phases 7–8**: Live MySQL / TiDB Cloud TLS verification, production Dockerfile (`alembic upgrade head` + single-worker Uvicorn), WebSocket Origin hardening, `/api/health/ready`, and Vercel/Render deployment configuration.
 
 ---
 
@@ -36,8 +35,8 @@ SpeechFlow AI is a full-stack multilingual speech-to-text web application featur
 - **faster-whisper** `1.2.1`, **ctranslate2** `4.9.2`, & **PyAV** `18.1.1` (bundles FFmpeg decoding libraries)
 - **Pytest** `9.2.0` & **httpx** `0.28.1`
 
-### Planned Integrations (Future Phases)
-- Authentication / user multi-tenancy and production deployment packaging
+### Future Extensions
+- Optional multi-user authentication / workspace isolation
 
 ---
 
@@ -528,19 +527,20 @@ npm run build
 
 ---
 
-## Production Deployment Preparation
+## Production Deployment Guide
 
-> **Note:** SpeechFlow AI runs `faster-whisper` (`small`, CPU `int8`) and long-lived stateful WebSockets (`/api/transcriptions/ws`), so the backend must be hosted on a stateful container/VM platform rather than serverless functions.
+> **Note:** SpeechFlow AI runs `faster-whisper` (CPU `int8`) and stateful WebSockets (`/api/transcriptions/ws`), so the backend must be hosted on a stateful Docker container/VM platform rather than serverless functions.
 
 ### Recommended Deployment Architecture
 
-1. **Frontend (`frontend/`)** → Static CDN host (**Vercel**, **Netlify**, or **Cloudflare Pages**) over **HTTPS**:
-   - Vercel SPA rewrite rules are configured in [frontend/vercel.json](frontend/vercel.json) so direct visits or refreshes on `/history` and `/settings` resolve to `/index.html`.
-   - Set Vercel **Root Directory** to `frontend`, **Build Command** to `npm run build`, and **Output Directory** to `dist`.
-2. **Backend (`backend/`)** → Docker container (`python:3.12-slim`) on **Railway**, **Render**, **Fly.io**, **AWS ECS**, or a VPS behind **Nginx / Caddy** (`2+ vCPU, 2–4 GB RAM` recommended):
-   - Always run Uvicorn with **`--workers 1`** because `WhisperService` and `StreamingSessionManager` store model state and concurrent WebSocket session limits in process memory.
+1. **Frontend (`frontend/`)** → **Vercel Hobby** (or Netlify / Cloudflare Pages) over **HTTPS**:
+   - Vercel SPA rewrite rules are configured in [frontend/vercel.json](frontend/vercel.json) so direct visits or reloads on `/history` and `/settings` resolve to `/index.html`.
+   - Set Vercel **Root Directory** to `frontend`, **Framework Preset** to `Vite`, **Build Command** to `npm run build`, and **Output Directory** to `dist`.
+2. **Backend (`backend/`)** → Docker container (`python:3.12-slim`) on **Render** (`Root Directory = backend`, `Dockerfile Path = ./Dockerfile`, `Health Check Path = /api/health`), **Railway**, **Fly.io**, or a VPS behind **Nginx / Caddy**:
+   - [backend/Dockerfile](backend/Dockerfile) executes `alembic upgrade head` automatically before starting Uvicorn with **`--workers 1 --proxy-headers`**, ensuring database migrations apply even on free PaaS tiers (such as Render Free) where Pre-Deploy Commands and SSH are disabled.
+   - Always keep **`--workers 1`** because `WhisperService` and `StreamingSessionManager` store model state and concurrent WebSocket session limits in process memory.
    - Terminate TLS upstream so browsers can access `navigator.mediaDevices` (`https://`) and upgrade to `wss://`.
-3. **Database** → Managed **MySQL 8.x** (**AWS RDS**, **Aiven**, **Railway MySQL**, or **DigitalOcean Managed MySQL**) configured with `utf8mb4_unicode_ci` and TLS.
+3. **Database** → Managed **MySQL 8.x** or MySQL-compatible **TiDB Cloud Starter** (port `4000`, `utf8mb4_unicode_ci`, TLS enabled via `DB_SSL_CA=/etc/ssl/certs/ca-certificates.crt` bundled in the Debian image).
 
 ### Required Production Environment Variables
 
@@ -549,20 +549,21 @@ npm run build
 - `DEBUG=false`
 - `ENABLE_API_DOCS=false` *(automatically disabled when `ENVIRONMENT=production` unless explicitly set `true`)*
 - `LOG_LEVEL=INFO`
-- `CORS_ORIGINS=https://your-frontend-domain.vercel.app` *(exact HTTPS origins without trailing slashes; also validates WebSocket `Origin` headers)*
-- `DATABASE_URL` **or** `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`
-- **Optional Managed MySQL TLS/SSL CA**:
-  - `DB_SSL_CA=/path/to/ca-certificate.pem`
+- `CORS_ORIGINS=https://your-frontend-domain.vercel.app` *(exact HTTPS origin without trailing slash; strictly rejects missing/empty/wildcard/localhost origins on both CORS and WebSocket `/api/transcriptions/ws`)*
+- `DATABASE_URL` **or** `DB_HOST`, `DB_PORT` (`3306` / `4000` for TiDB), `DB_NAME`, `DB_USER`, `DB_PASSWORD`
+- **Managed MySQL / TiDB TLS Settings**:
+  - `DB_SSL_CA=/etc/ssl/certs/ca-certificates.crt`
   - `DB_SSL_VERIFY_CERT=true`
   - `DB_SSL_VERIFY_IDENTITY=true`
 - **Whisper Settings**:
-  - `WHISPER_MODEL_SIZE=small`
+  - `WHISPER_MODEL_SIZE=small` on `2+ GB RAM` servers, or **`WHISPER_MODEL_SIZE=tiny`** on `512 MB RAM` free containers (e.g. Render Free)
   - `WHISPER_DEVICE=cpu`
   - `WHISPER_COMPUTE_TYPE=int8`
-  - `WHISPER_CPU_THREADS=4`
+  - `WHISPER_CPU_THREADS=4` (set `1` on constrained `0.1 vCPU` free containers)
   - `WHISPER_PRELOAD=true`
   - `WHISPER_LOCAL_FILES_ONLY=true` *(baked into `backend/Dockerfile` alongside `HF_HUB_OFFLINE=1` when `PRELOAD_WHISPER_MODEL=true`)*
   - `WHISPER_MAX_CONCURRENT_INFERENCES=1`
+  - `WS_MAX_CONCURRENT_SESSIONS=1` *(recommended on `512 MB` instances; default `2`)*
 
 #### Frontend Build-Time Environment Variable
 - `VITE_API_BASE_URL=https://api.your-backend-domain.com`
@@ -570,9 +571,10 @@ npm run build
   - Leave `VITE_API_BASE_URL=""` (explicitly empty string) only if frontend and backend share the exact same domain behind a reverse proxy.
 
 ### Whisper Model Caching & Memory Footprint
-- `Systran/faster-whisper-small` occupies **~464 MB** on disk and ~**372 MB** resident RAM (**~704 MB peak working set** during load on `cpu` + `int8`).
+- `Systran/faster-whisper-small` occupies **~464 MB** on disk and **~372 MB** resident RAM (**~704 MB peak working set** during load on `cpu` + `int8`), requiring `2+ GB RAM` in production.
+- `Systran/faster-whisper-tiny` occupies **~75 MB** on disk and **~203 MB** resident RAM (**~291 MB peak working set** with FastAPI), fitting `512 MB` free containers when paired with `WHISPER_CPU_THREADS=1` and `WS_MAX_CONCURRENT_SESSIONS=1`.
 - [backend/Dockerfile](backend/Dockerfile) pre-caches the CTranslate2 model snapshot into `/app/.cache/huggingface` (`HF_HOME`) during `docker build` via `faster_whisper.download_model` (`PRELOAD_WHISPER_MODEL=true`), then sets `HF_HUB_OFFLINE=1` and `WHISPER_LOCAL_FILES_ONLY=true` so container startup never hits Hugging Face Hub unexpectedly.
-- **Important:** Changing `WHISPER_MODEL_SIZE` in this offline-cached production configuration requires **rebuilding the Docker image** with `--build-arg WHISPER_MODEL_SIZE=<new_size>` (or building with `--build-arg PRELOAD_WHISPER_MODEL=false --build-arg HF_HUB_OFFLINE=0` and mounting a persistent volume at `HF_HOME`).
+- **Important:** Changing `WHISPER_MODEL_SIZE` in this offline-cached production configuration requires **rebuilding the Docker image** with `--build-arg WHISPER_MODEL_SIZE=<new_size>` (on Render, setting `WHISPER_MODEL_SIZE=tiny` in Environment Variables automatically overrides the Docker `ARG` during build).
 
 ### Docker Build & Local Container Verification
 
@@ -582,13 +584,7 @@ Build the production backend image from the repository root:
 docker build -t speechflow-ai-backend ./backend
 ```
 
-Run database migrations before starting application traffic (pass production env vars and mount SSL CA cert if required):
-
-```powershell
-docker run --rm --env-file .env speechflow-ai-backend alembic upgrade head
-```
-
-Start the single-worker FastAPI service cleanly:
+Start the single-worker FastAPI service cleanly (the container `CMD` automatically runs `alembic upgrade head` before starting Uvicorn on `${PORT:-8000}`):
 
 ```powershell
 docker run -d --name speechflow-backend --env-file .env -p 8000:8000 speechflow-ai-backend

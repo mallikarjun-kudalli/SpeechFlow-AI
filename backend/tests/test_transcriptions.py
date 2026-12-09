@@ -557,3 +557,67 @@ def test_database_unavailable_write_endpoints_return_sanitized_503(
     assert response.json()["error_code"] == "database_unavailable"
     assert "top_secret_pw" not in response.text
     assert "dbuser" not in response.text
+
+
+def test_history_pagination_bounds_case_insensitive_search_and_404_edges(
+    client: TestClient,
+) -> None:
+    """History queries should normalize search case and return 404/422 cleanly on edge inputs."""
+    created_resp = client.post(
+        "/api/transcriptions",
+        json={
+            "title": "Weekly Multilingual Sync",
+            "transcription_text": "Reviewed Hindi and English recognition accuracy.",
+            "language": "EN",
+            "duration_seconds": 18.5,
+        },
+    )
+    assert created_resp.status_code == 201
+    created_id = created_resp.json()["id"]
+    assert created_resp.json()["language"] == "en"
+
+    # Case-insensitive search + language filter
+    matched = client.get(
+        "/api/transcriptions",
+        params={"search": "MULTILINGUAL", "language": "EN", "page": 1, "page_size": 5},
+    )
+    assert matched.status_code == 200
+    assert matched.json()["total"] == 1
+    assert matched.json()["total_pages"] == 1
+
+    # Requesting a page beyond total_pages returns empty items while preserving totals
+    beyond = client.get("/api/transcriptions", params={"page": 4, "page_size": 5})
+    assert beyond.status_code == 200
+    assert beyond.json()["items"] == []
+    assert beyond.json()["total"] == 1
+    assert beyond.json()["total_pages"] == 1
+
+    # Invalid update payloads return structured 422 validation errors
+    invalid_put = client.put(
+        f"/api/transcriptions/{created_id}",
+        json={"title": "x" * 256, "transcription_text": "Valid updated text."},
+    )
+    assert invalid_put.status_code == 422
+    assert invalid_put.json()["error_code"] == "validation_error"
+
+    negative_duration = client.put(
+        f"/api/transcriptions/{created_id}",
+        json={
+            "title": "Valid Title",
+            "transcription_text": "Valid updated text.",
+            "duration_seconds": -1.0,
+        },
+    )
+    assert negative_duration.status_code == 422
+    assert negative_duration.json()["error_code"] == "validation_error"
+
+    # Missing UUID returns structured 404 across GET/PUT/DELETE
+    missing_id = "00000000-0000-0000-0000-000000000999"
+    for method, body in (
+        ("GET", None),
+        ("PUT", {"title": "Missing", "transcription_text": "Does not exist."}),
+        ("DELETE", None),
+    ):
+        missing_resp = client.request(method, f"/api/transcriptions/{missing_id}", json=body)
+        assert missing_resp.status_code == 404
+        assert missing_resp.json()["error_code"] == "not_found"

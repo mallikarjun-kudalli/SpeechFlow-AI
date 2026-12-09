@@ -229,3 +229,61 @@ def test_transcribe_returns_structured_response_and_reuses_singleton_model(
     # Verify /transcribe does NOT auto-save to transcription history
     history = client.get("/api/transcriptions").json()
     assert history["total"] == 0
+
+
+@pytest.mark.parametrize(
+    ("requested_language", "expected_whisper_arg", "segments_text", "expected_joined"),
+    [
+        ("en", "en", ["Welcome to", "SpeechFlow AI."], "Welcome to SpeechFlow AI."),
+        (
+            "hi",
+            "hi",
+            ["नमस्ते,", "यह SpeechFlow AI है।"],
+            "नमस्ते, यह SpeechFlow AI है।",
+        ),
+        (
+            "kn",
+            "kn",
+            ["ನಮಸ್ಕಾರ,", "SpeechFlow AI ಪರೀಕ್ಷೆ."],
+            "ನಮಸ್ಕಾರ, SpeechFlow AI ಪರೀಕ್ಷೆ.",
+        ),
+        (
+            "auto",
+            None,
+            ["Meeting में latency", "कम रखनी है।"],
+            "Meeting में latency कम रखनी है।",
+        ),
+    ],
+)
+def test_transcribe_preserves_spoken_language_and_unicode_segments(
+    client: TestClient,
+    requested_language: str,
+    expected_whisper_arg: str | None,
+    segments_text: list[str],
+    expected_joined: str,
+) -> None:
+    """Multilingual and Hindi-English code-switched segments should preserve original scripts."""
+    mock_segments = [MagicMock(text=part) for part in segments_text]
+    detected_code = expected_whisper_arg or "hi"
+    mock_info = MagicMock(
+        language=detected_code,
+        language_probability=0.95,
+        duration=1.2,
+    )
+    mock_model = MagicMock()
+    mock_model.transcribe.return_value = (iter(mock_segments), mock_info)
+
+    with patch("app.services.whisper_service.WhisperModel", return_value=mock_model):
+        response = client.post(
+            "/api/transcriptions/transcribe",
+            files={"file": ("multilingual.wav", _build_wav_bytes(0.5), "audio/wav")},
+            data={"language": requested_language},
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["transcription_text"] == expected_joined
+    assert body["detected_language"] == detected_code
+    call_kwargs = mock_model.transcribe.call_args.kwargs
+    assert call_kwargs["language"] == expected_whisper_arg
+    assert call_kwargs["task"] == "transcribe"

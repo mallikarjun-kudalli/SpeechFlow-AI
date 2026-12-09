@@ -134,7 +134,9 @@ export function RecordingPanel({
                 ? "Stop voice recording"
                 : isBusyTransition
                   ? "Processing recording"
-                  : "Start voice recording"
+                  : recordingState === "error"
+                    ? "Retry voice recording"
+                    : "Start voice recording"
             }
             className={cn(
               "flex h-20 w-20 items-center justify-center rounded-full border text-white shadow-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 disabled:cursor-not-allowed disabled:opacity-60",
@@ -167,7 +169,13 @@ export function RecordingPanel({
             className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500 sm:w-auto sm:min-w-[152px]"
           >
             <Play className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true" />
-            <span>{recordingState === "completed" ? "Record Again" : "Start Recording"}</span>
+            <span>
+              {recordingState === "completed"
+                ? "Record Again"
+                : recordingState === "error"
+                  ? "Try Again"
+                  : "Start Recording"}
+            </span>
           </button>
 
           <button

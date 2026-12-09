@@ -12,7 +12,19 @@ import {
 import { getApiConfigurationError, getWebSocketUrl } from "../utils/env";
 
 const DEFAULT_CHUNK_INTERVAL_MS = 1500;
+const WS_CONNECT_TIMEOUT_MS = 25000;
 const WAVEFORM_BAR_COUNT = 32;
+
+function mapServerErrorMessage(errorCode: string, detail: string): string {
+  switch (errorCode) {
+    case "session_limit_reached":
+      return "Another recording session is currently active on the server. Wait a few seconds and click Try Again.";
+    case "whisper_model_unavailable":
+      return "The speech recognition model is still initializing on the server. Please try again shortly.";
+    default:
+      return detail || "Transcription error occurred.";
+  }
+}
 const IDLE_WAVEFORM_LEVELS: readonly number[] = [
   16, 24, 18, 32, 22, 42, 28, 52, 36, 62, 44, 72, 50, 82, 56, 68,
   54, 78, 48, 64, 38, 54, 30, 44, 24, 34, 20, 26, 18, 22, 16, 18,
@@ -60,8 +72,16 @@ export function useRealtimeTranscription(): UseRealtimeTranscriptionResult {
   const audioContextRef = useRef<AudioContext | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const timerIdRef = useRef<number | null>(null);
+  const connectTimeoutIdRef = useRef<number | null>(null);
   const stateRef = useRef<RecordingState>("idle");
   const isUnmountedRef = useRef(false);
+
+  const clearConnectTimeout = useCallback(() => {
+    if (connectTimeoutIdRef.current !== null) {
+      window.clearTimeout(connectTimeoutIdRef.current);
+      connectTimeoutIdRef.current = null;
+    }
+  }, []);
 
   const updateRecordingState = useCallback((nextState: RecordingState) => {
     stateRef.current = nextState;
@@ -97,6 +117,8 @@ export function useRealtimeTranscription(): UseRealtimeTranscriptionResult {
   }, []);
 
   const cleanupAllResources = useCallback(() => {
+    clearConnectTimeout();
+
     const recorder = mediaRecorderRef.current;
     mediaRecorderRef.current = null;
     if (recorder && recorder.state !== "inactive") {
@@ -123,7 +145,7 @@ export function useRealtimeTranscription(): UseRealtimeTranscriptionResult {
         ws.close(1000);
       }
     }
-  }, [stopAudioCaptureHardware]);
+  }, [clearConnectTimeout, stopAudioCaptureHardware]);
 
   useEffect(() => {
     isUnmountedRef.current = false;
@@ -197,31 +219,31 @@ export function useRealtimeTranscription(): UseRealtimeTranscriptionResult {
       timerIdRef.current = null;
     }
 
+    const finalizeWebSocketStop = () => {
+      mediaRecorderRef.current = null;
+      stopAudioCaptureHardware();
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "stop" }));
+        return;
+      }
+      cleanupAllResources();
+      updateRecordingState("error");
+      setStatusMessage(null);
+      setErrorMessage("WebSocket connection closed before recording could be finalized.");
+    };
+
     if (recorder && recorder.state !== "inactive") {
-      recorder.onstop = () => {
-        mediaRecorderRef.current = null;
-        stopAudioCaptureHardware();
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "stop" }));
-        }
-      };
+      recorder.onstop = finalizeWebSocketStop;
       try {
         recorder.stop();
       } catch {
-        mediaRecorderRef.current = null;
-        stopAudioCaptureHardware();
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "stop" }));
-        }
+        finalizeWebSocketStop();
       }
       return;
     }
 
-    stopAudioCaptureHardware();
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "stop" }));
-    }
-  }, [stopAudioCaptureHardware, updateRecordingState]);
+    finalizeWebSocketStop();
+  }, [cleanupAllResources, stopAudioCaptureHardware, updateRecordingState]);
 
   const startRecording = useCallback(
     async (language: LanguageCode) => {
@@ -297,8 +319,20 @@ export function useRealtimeTranscription(): UseRealtimeTranscriptionResult {
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
 
+      connectTimeoutIdRef.current = window.setTimeout(() => {
+        if (isUnmountedRef.current || wsRef.current !== ws) {
+          return;
+        }
+        cleanupAllResources();
+        updateRecordingState("error");
+        setStatusMessage(null);
+        setErrorMessage(
+          "Timed out connecting to the speech recognition server (it may be waking up). Please try again."
+        );
+      }, WS_CONNECT_TIMEOUT_MS);
+
       ws.onopen = () => {
-        if (isUnmountedRef.current) {
+        if (isUnmountedRef.current || wsRef.current !== ws) {
           ws.close(1000);
           return;
         }
@@ -312,7 +346,7 @@ export function useRealtimeTranscription(): UseRealtimeTranscriptionResult {
       };
 
       ws.onmessage = (event) => {
-        if (isUnmountedRef.current || typeof event.data !== "string") {
+        if (isUnmountedRef.current || wsRef.current !== ws || typeof event.data !== "string") {
           return;
         }
 
@@ -325,6 +359,7 @@ export function useRealtimeTranscription(): UseRealtimeTranscriptionResult {
 
         switch (message.type) {
           case "ready": {
+            clearConnectTimeout();
             const actualMime = message.mime_type || preferredMime;
             setActiveMimeType(actualMime || "audio/webm");
 
@@ -420,14 +455,14 @@ export function useRealtimeTranscription(): UseRealtimeTranscriptionResult {
             cleanupAllResources();
             updateRecordingState("error");
             setStatusMessage(null);
-            setErrorMessage(message.detail || "Transcription error occurred.");
+            setErrorMessage(mapServerErrorMessage(message.error_code, message.detail));
             break;
           }
         }
       };
 
       ws.onerror = () => {
-        if (isUnmountedRef.current) {
+        if (isUnmountedRef.current || wsRef.current !== ws) {
           return;
         }
         cleanupAllResources();
@@ -439,9 +474,10 @@ export function useRealtimeTranscription(): UseRealtimeTranscriptionResult {
       };
 
       ws.onclose = (closeEvent) => {
-        if (isUnmountedRef.current) {
+        if (isUnmountedRef.current || wsRef.current !== ws) {
           return;
         }
+        clearConnectTimeout();
         const current = stateRef.current;
         if (
           current === "connecting" ||
@@ -461,6 +497,7 @@ export function useRealtimeTranscription(): UseRealtimeTranscriptionResult {
     },
     [
       cleanupAllResources,
+      clearConnectTimeout,
       startWaveformMeter,
       stopAudioCaptureHardware,
       updateRecordingState,

@@ -6,10 +6,12 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   FileText,
   Loader2,
   RotateCcw,
 } from "lucide-react";
+import { exportTranscriptFile } from "../../utils/exportTranscript";
 import {
   SUPPORTED_LANGUAGES,
   type LanguageCode,
@@ -95,6 +97,25 @@ export function TranscriptionPanel({
     }
   };
 
+  const handleExport = (format: "txt" | "json") => {
+    if (!trimmedText) {
+      return;
+    }
+    exportTranscriptFile(
+      {
+        title: title.trim() || savedRecord?.title || "SpeechFlow Transcript",
+        text: trimmedText,
+        language:
+          detectedLanguage && detectedLanguage !== "unknown"
+            ? detectedLanguage
+            : selectedLanguage,
+        durationSeconds: savedRecord?.duration_seconds ?? null,
+        createdAt: savedRecord?.created_at ?? null,
+      },
+      format
+    );
+  };
+
   return (
     <section
       aria-label="Transcription workspace"
@@ -140,15 +161,39 @@ export function TranscriptionPanel({
               </button>
 
               {!isStreamingActive && (
-                <button
-                  type="button"
-                  onClick={onClearTranscript}
-                  aria-label="Clear transcript"
-                  title="Clear transcript"
-                  className="inline-flex items-center justify-center rounded-xl border border-white/[0.08] bg-zinc-900/80 p-2 text-zinc-400 transition-colors hover:border-white/[0.16] hover:bg-zinc-800 hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleExport("txt")}
+                    aria-label="Export transcript as TXT"
+                    title="Download transcript (.txt)"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-zinc-900/80 px-2.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-white/[0.16] hover:bg-zinc-800 hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>.txt</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExport("json")}
+                    aria-label="Export transcript as JSON"
+                    title="Download transcript (.json)"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-zinc-900/80 px-2.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-white/[0.16] hover:bg-zinc-800 hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>.json</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onClearTranscript}
+                    aria-label="Clear transcript"
+                    title="Clear transcript"
+                    className="inline-flex items-center justify-center rounded-xl border border-white/[0.08] bg-zinc-900/80 p-2 text-zinc-400 transition-colors hover:border-white/[0.16] hover:bg-zinc-800 hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </>
               )}
             </>
           )}
